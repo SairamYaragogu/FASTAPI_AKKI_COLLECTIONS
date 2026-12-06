@@ -62,6 +62,50 @@ def init_db():
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         """
         cursor.execute(create_table_query)
+
+        create_orders_table_query = """
+        CREATE TABLE IF NOT EXISTS orders (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            order_code VARCHAR(32) NOT NULL UNIQUE,
+            customer_name VARCHAR(150) NOT NULL DEFAULT 'Guest Customer',
+            phone VARCHAR(30) DEFAULT '',
+            shipping_address TEXT,
+            payment_method VARCHAR(50) DEFAULT 'Cash on Delivery',
+            total_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+            total_mrp DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+            total_discount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(50) NOT NULL DEFAULT 'Order Placed',
+            courier_partner VARCHAR(100) DEFAULT 'Delhivery Express',
+            tracking_number VARCHAR(100),
+            estimated_delivery VARCHAR(100) DEFAULT '2-4 Business Days',
+            cancellation_reason TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_order_code (order_code),
+            INDEX idx_order_status (status),
+            INDEX idx_customer_phone (phone)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """
+        cursor.execute(create_orders_table_query)
+
+        create_order_items_table_query = """
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            order_id INT NOT NULL,
+            product_id INT,
+            title VARCHAR(255) NOT NULL,
+            category VARCHAR(100) DEFAULT '',
+            subcategory VARCHAR(100) DEFAULT '',
+            price DECIMAL(10, 2) NOT NULL,
+            mrp DECIMAL(10, 2) NOT NULL,
+            quantity INT NOT NULL DEFAULT 1,
+            primary_image VARCHAR(1000),
+            FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+            INDEX idx_order_id (order_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """
+        cursor.execute(create_order_items_table_query)
+
         conn.commit()
         cursor.close()
     finally:

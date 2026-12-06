@@ -303,3 +303,296 @@ def get_stats() -> dict:
         }
     finally:
         conn.close()
+
+
+# ==============================================================================
+# ORDER MANAGEMENT REPOSITORY
+# ==============================================================================
+
+ORDER_STATUS_FLOW = [
+    "Order Placed",
+    "Confirmed",
+    "Packed",
+    "Shipped",
+    "Out for Delivery",
+    "Delivered",
+]
+
+COURIER_PARTNERS = ["Delhivery Express", "BlueDart", "DTDC Express"]
+
+
+def build_tracking_steps(status: str) -> List[Dict[str, Any]]:
+    """Build structured tracking timeline steps for an order status."""
+    if status == "Cancelled":
+        return [
+            {"step": "Order Placed", "completed": True, "current": False},
+            {"step": "Cancelled", "completed": True, "current": True},
+        ]
+
+    current_idx = ORDER_STATUS_FLOW.index(status) if status in ORDER_STATUS_FLOW else 0
+    steps = []
+    for idx, step_name in enumerate(ORDER_STATUS_FLOW):
+        steps.append({
+            "step": step_name,
+            "completed": idx <= current_idx,
+            "current": idx == current_idx,
+        })
+    return steps
+
+
+def _row_to_order_item(row: dict) -> dict:
+    item = dict(row)
+    item["price"] = float(item.get("price", 0))
+    item["mrp"] = float(item.get("mrp", 0))
+    item["quantity"] = int(item.get("quantity", 1))
+    return item
+
+
+def _row_to_order(row: dict, items: List[dict]) -> dict:
+    order = dict(row)
+    order["total_amount"] = float(order.get("total_amount", 0))
+    order["total_mrp"] = float(order.get("total_mrp", 0))
+    order["total_discount"] = float(order.get("total_discount", 0))
+    if order.get("created_at"):
+        order["created_at"] = str(order["created_at"])
+    if order.get("updated_at"):
+        order["updated_at"] = str(order["updated_at"])
+    order["items"] = items
+    order["tracking_steps"] = build_tracking_steps(order.get("status", "Order Placed"))
+    return order
+
+
+def create_order(order_data: dict) -> dict:
+    """Create a new order and its line items in MySQL."""
+    items_input = order_data.get("items") or []
+    if not items_input:
+        raise ValueError("Order must contain at least one item.")
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        resolved_items = []
+        total_amount = 0.0
+        total_mrp = 0.0
+
+        for req_item in items_input:
+            product = None
+            pid = req_item.get("product_id")
+            title = (req_item.get("title") or "").strip()
+            qty = max(1, int(req_item.get("quantity", 1)))
+
+            if pid is not None:
+                cursor.execute("SELECT * FROM products WHERE id = %s", (pid,))
+                product = cursor.fetchone()
+            elif title:
+                cursor.execute("SELECT * FROM products WHERE LOWER(title) = LOWER(%s) LIMIT 1", (title,))
+                product = cursor.fetchone()
+                if not product:
+                    cursor.execute("SELECT * FROM products WHERE title LIKE %s ORDER BY id ASC LIMIT 1", (f"%{title}%",))
+                    product = cursor.fetchone()
+
+            if not product:
+                raise ValueError(f"Product not found for item: {title or pid}")
+
+            if str(product.get("stock_status", "In Stock")).strip().lower() == "out of stock":
+                raise ValueError(f"Product '{product['title']}' is currently Out of Stock.")
+
+            price = float(product["price"])
+            mrp = float(product["mrp"]) if product.get("mrp") else price
+            primary_img = product.get("primary_image")
+            if not primary_img:
+                imgs = deserialize_images(product.get("image_urls"))
+                primary_img = imgs[0] if imgs else None
+
+            resolved_items.append({
+                "product_id": product["id"],
+                "title": product["title"],
+                "category": product.get("category", ""),
+                "subcategory": product.get("subcategory", ""),
+                "price": price,
+                "mrp": mrp,
+                "quantity": qty,
+                "primary_image": primary_img,
+            })
+            total_amount += price * qty
+            total_mrp += mrp * qty
+
+        total_discount = max(0.0, total_mrp - total_amount)
+        temp_code = f"TEMP-{id(order_data)}"
+
+        insert_order_sql = """
+        INSERT INTO orders (
+            order_code, customer_name, phone, shipping_address, payment_method,
+            total_amount, total_mrp, total_discount, status, courier_partner,
+            tracking_number, estimated_delivery
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        cursor.execute(insert_order_sql, (
+            temp_code,
+            (order_data.get("customer_name") or "Guest Customer").strip(),
+            (order_data.get("phone") or "").strip(),
+            (order_data.get("shipping_address") or "Hyderabad, Telangana").strip(),
+            (order_data.get("payment_method") or "Cash on Delivery").strip(),
+            round(total_amount, 2),
+            round(total_mrp, 2),
+            round(total_discount, 2),
+            "Order Placed",
+            "Delhivery Express",
+            None,
+            "2-4 Business Days",
+        ))
+        order_id = cursor.lastrowid
+        order_code = f"ORD-{1000 + order_id}"
+        tracking_number = f"AWB{100000 + order_id}"
+        courier = COURIER_PARTNERS[order_id % len(COURIER_PARTNERS)]
+
+        cursor.execute(
+            "UPDATE orders SET order_code = %s, tracking_number = %s, courier_partner = %s WHERE id = %s",
+            (order_code, tracking_number, courier, order_id)
+        )
+
+        insert_item_sql = """
+        INSERT INTO order_items (
+            order_id, product_id, title, category, subcategory, price, mrp, quantity, primary_image
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """
+        for item in resolved_items:
+            cursor.execute(insert_item_sql, (
+                order_id,
+                item["product_id"],
+                item["title"],
+                item["category"],
+                item["subcategory"],
+                item["price"],
+                item["mrp"],
+                item["quantity"],
+                item["primary_image"],
+            ))
+
+        conn.commit()
+        return get_order_by_identifier(order_code)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_order_by_identifier(oid: Any) -> Optional[dict]:
+    """Fetch a single order by order_code (e.g. ORD-1001) or numeric ID."""
+    if oid is None:
+        return None
+    oid_str = str(oid).strip()
+    if not oid_str:
+        return None
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        if oid_str.isdigit():
+            cursor.execute("SELECT * FROM orders WHERE id = %s OR UPPER(order_code) = UPPER(%s)", (int(oid_str), oid_str))
+        else:
+            cursor.execute("SELECT * FROM orders WHERE UPPER(order_code) = UPPER(%s)", (oid_str,))
+        order_row = cursor.fetchone()
+        if not order_row:
+            return None
+
+        cursor.execute("SELECT * FROM order_items WHERE order_id = %s ORDER BY id ASC", (order_row["id"],))
+        item_rows = cursor.fetchall()
+        items = [_row_to_order_item(r) for r in item_rows]
+        return _row_to_order(order_row, items)
+    finally:
+        conn.close()
+
+
+def list_orders(
+    customer_name: Optional[str] = None,
+    phone: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 50,
+) -> List[dict]:
+    """List orders ordered from newest to oldest, with optional filters."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor(dictionary=True)
+        conditions = []
+        params: List[Any] = []
+
+        if customer_name and customer_name.strip():
+            conditions.append("customer_name LIKE %s")
+            params.append(f"%{customer_name.strip()}%")
+        if phone and phone.strip():
+            conditions.append("phone LIKE %s")
+            params.append(f"%{phone.strip()}%")
+        if status and status.strip() and status.strip().lower() != "all":
+            conditions.append("LOWER(status) = LOWER(%s)")
+            params.append(status.strip())
+
+        where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
+        query = f"SELECT * FROM orders {where_clause} ORDER BY id DESC LIMIT %s"
+        params.append(limit)
+        cursor.execute(query, tuple(params))
+        order_rows = cursor.fetchall()
+
+        orders = []
+        for order_row in order_rows:
+            cursor.execute("SELECT * FROM order_items WHERE order_id = %s ORDER BY id ASC", (order_row["id"],))
+            item_rows = cursor.fetchall()
+            orders.append(_row_to_order(order_row, [_row_to_order_item(r) for r in item_rows]))
+        return orders
+    finally:
+        conn.close()
+
+
+def cancel_order(oid: Any, reason: str = "Cancelled by customer") -> Tuple[bool, str, Optional[dict]]:
+    """Cancel an existing order if it has not been delivered or already cancelled."""
+    order = get_order_by_identifier(oid)
+    if not order:
+        return False, f"Order '{oid}' was not found.", None
+
+    current_status = order.get("status", "")
+    if current_status == "Cancelled":
+        return False, f"Order {order['order_code']} is already cancelled.", order
+    if current_status in ("Out for Delivery", "Delivered"):
+        return (
+            False,
+            f"Order {order['order_code']} cannot be cancelled because it is already '{current_status}'.",
+            order,
+        )
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE orders SET status = %s, cancellation_reason = %s WHERE id = %s",
+            ("Cancelled", reason or "Cancelled by customer", order["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    updated = get_order_by_identifier(order["order_code"])
+    return True, f"Order {order['order_code']} has been cancelled successfully.", updated
+
+
+def update_order_status(oid: Any, new_status: str) -> Tuple[bool, str, Optional[dict]]:
+    """Update the tracking status of an order."""
+    valid_statuses = ORDER_STATUS_FLOW + ["Cancelled"]
+    matched = next((s for s in valid_statuses if s.lower() == new_status.strip().lower()), None)
+    if not matched:
+        return False, f"Invalid status '{new_status}'. Valid options: {', '.join(valid_statuses)}", None
+
+    order = get_order_by_identifier(oid)
+    if not order:
+        return False, f"Order '{oid}' was not found.", None
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("UPDATE orders SET status = %s WHERE id = %s", (matched, order["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+
+    updated = get_order_by_identifier(order["order_code"])
+    return True, f"Order {order['order_code']} status updated to '{matched}'.", updated

@@ -57,3 +57,59 @@ class ExcelUploadResponse(BaseModel):
     inserted_count: int
     updated_count: int
     total_records: int
+
+
+class OrderItemInput(BaseModel):
+    product_id: Optional[int] = None
+    title: Optional[str] = None
+    quantity: int = Field(default=1, ge=1)
+
+
+class OrderItemResponse(BaseModel):
+    id: int
+    order_id: int
+    product_id: Optional[int] = None
+    title: str
+    category: Optional[str] = ""
+    subcategory: Optional[str] = ""
+    price: float
+    mrp: float
+    quantity: int = 1
+    primary_image: Optional[str] = None
+
+
+class OrderCreate(BaseModel):
+    customer_name: str = Field(default="Guest Customer", min_length=1)
+    phone: Optional[str] = ""
+    shipping_address: str = Field(default="Hyderabad, Telangana", min_length=1)
+    payment_method: Optional[str] = "Cash on Delivery"
+    items: List[OrderItemInput] = Field(..., min_length=1)
+
+
+class OrderCancelRequest(BaseModel):
+    reason: Optional[str] = "Cancelled by customer"
+
+
+class OrderStatusUpdateRequest(BaseModel):
+    status: str
+
+
+class OrderResponse(BaseModel):
+    id: int
+    order_code: str
+    customer_name: str
+    phone: Optional[str] = ""
+    shipping_address: Optional[str] = ""
+    payment_method: Optional[str] = "Cash on Delivery"
+    total_amount: float
+    total_mrp: float
+    total_discount: float
+    status: str
+    courier_partner: Optional[str] = "Delhivery Express"
+    tracking_number: Optional[str] = None
+    estimated_delivery: Optional[str] = "2-4 Business Days"
+    cancellation_reason: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    items: List[OrderItemResponse] = Field(default_factory=list)
+    tracking_steps: List[dict] = Field(default_factory=list)

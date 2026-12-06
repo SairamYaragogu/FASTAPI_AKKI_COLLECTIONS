@@ -10,7 +10,8 @@ from config import FASTAPI_HOST, FASTAPI_PORT, ADMIN_USERNAME, ADMIN_PASSWORD
 from database import init_db
 from models import (
     ProductResponse, ProductCreate, CategorySummary,
-    AdminLoginRequest, AdminLoginResponse, ExcelUploadResponse
+    AdminLoginRequest, AdminLoginResponse, ExcelUploadResponse,
+    OrderCreate, OrderResponse, OrderCancelRequest, OrderStatusUpdateRequest
 )
 from excel_service import parse_stock_excel
 import repository as repo
@@ -188,6 +189,66 @@ async def upload_stock_excel(file: UploadFile = File(...)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to process Excel file: {str(e)}"
         )
+
+# ==============================================================================
+# ORDER MANAGEMENT ENDPOINTS
+# ==============================================================================
+
+@app.post("/api/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED, tags=["Orders"])
+def place_order(order_req: OrderCreate):
+    """Place a new customer order."""
+    try:
+        order = repo.create_order(order_req.model_dump())
+        return order
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
+    except Exception as e:
+        logger.error(f"Error placing order: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to place order: {str(e)}")
+
+
+@app.get("/api/orders", response_model=List[OrderResponse], tags=["Orders"])
+def get_orders(
+    customer_name: Optional[str] = Query(None, description="Filter by customer name"),
+    phone: Optional[str] = Query(None, description="Filter by phone number"),
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by order status"),
+    limit: int = Query(50, ge=1, le=200)
+):
+    """Retrieve the list of customer orders."""
+    return repo.list_orders(customer_name=customer_name, phone=phone, status=status_filter, limit=limit)
+
+
+@app.get("/api/orders/{oid}", response_model=OrderResponse, tags=["Orders"])
+def track_order(oid: str):
+    """Track and retrieve full order details by Order Code (e.g., ORD-1001) or numeric ID."""
+    order = repo.get_order_by_identifier(oid)
+    if not order:
+        raise HTTPException(status_code=404, detail=f"Order '{oid}' not found.")
+    return order
+
+
+@app.post("/api/orders/{oid}/cancel", tags=["Orders"])
+def cancel_order(oid: str, req: Optional[OrderCancelRequest] = None):
+    """Cancel an order by Order Code or numeric ID."""
+    reason = req.reason if req and req.reason else "Cancelled by customer"
+    success, message, order = repo.cancel_order(oid, reason=reason)
+    if not order:
+        raise HTTPException(status_code=404, detail=message)
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+    return {"success": True, "message": message, "order": order}
+
+
+@app.patch("/api/orders/{oid}/status", tags=["Orders"])
+def update_order_status(oid: str, req: OrderStatusUpdateRequest):
+    """Update order tracking status (e.g. Order Placed, Confirmed, Packed, Shipped, Out for Delivery, Delivered)."""
+    success, message, order = repo.update_order_status(oid, req.status)
+    if not order and "not found" in message.lower():
+        raise HTTPException(status_code=404, detail=message)
+    if not success:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+    return {"success": True, "message": message, "order": order}
+
 
 if __name__ == "__main__":
     import uvicorn

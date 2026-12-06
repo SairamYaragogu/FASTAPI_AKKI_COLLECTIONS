@@ -17,14 +17,17 @@ if adv_rag_dir not in sys.path:
 try:
     from retrieve import retrieve_documents
     from openai_service import generate_answer, evaluate_answer
+    from order_agent import run_ask_akki_agent
 except Exception:
     try:
         from adv_rag.retrieve import retrieve_documents
         from adv_rag.openai_service import generate_answer, evaluate_answer
+        from adv_rag.order_agent import run_ask_akki_agent
     except Exception:
         retrieve_documents = None
         generate_answer = None
         evaluate_answer = None
+        run_ask_akki_agent = None
 
 # Set page configuration with Flipkart blue theme icon
 st.set_page_config(
@@ -1092,7 +1095,7 @@ def render_flipkart_gallery(images: list, title: str = "") -> str:
 
 
 # --- TOP FLIPKART NAVIGATION HEADER ---
-col_logo, col_search, col_actions = st.columns([2.5, 4.5, 3])
+col_logo, col_search, col_actions = st.columns([2.4, 4.0, 3.6])
 
 with col_logo:
     st.markdown("""
@@ -1118,7 +1121,7 @@ with col_search:
         st.rerun()
 
 with col_actions:
-    btn_col1, btn_col2, btn_col3 = st.columns([1, 1, 1])
+    btn_col1, btn_col2, btn_col3, btn_col4 = st.columns([1, 1, 1, 1])
     with btn_col1:
         if st.button("🏠 Home", use_container_width=True):
             st.session_state.selected_category = "All"
@@ -1131,6 +1134,9 @@ with col_actions:
         if st.button(cart_label, use_container_width=True):
             navigate_to("cart")
     with btn_col3:
+        if st.button("📦 Orders", use_container_width=True):
+            navigate_to("orders")
+    with btn_col4:
         admin_label = "⚙️ Admin" if not st.session_state.admin_logged_in else "👑 Admin ✔"
         if st.button(admin_label, use_container_width=True):
             navigate_to("admin")
@@ -1465,11 +1471,191 @@ elif st.session_state.current_page == "cart":
                     f"<div class='saving-badge'>🌟 You will save ₹{total_discount:,.0f} on this order</div>",
                     unsafe_allow_html=True
                 )
+                st.markdown("---")
+                st.markdown("**📋 Delivery & Payment Details**")
+                cust_name = st.text_input("Full Name", value="Guest Customer", key="checkout_name")
+                cust_phone = st.text_input("Phone Number", placeholder="e.g., 9876543210", key="checkout_phone")
+                cust_addr = st.text_area("Delivery Address", value="Hyderabad, Telangana", height=68, key="checkout_address")
+                pay_method = st.selectbox(
+                    "Payment Method",
+                    ["Cash on Delivery", "UPI", "Credit/Debit Card", "Net Banking"],
+                    key="checkout_payment"
+                )
                 if st.button("⚡ PLACE ORDER", type="primary", use_container_width=True):
-                    st.success("🎉 Order Placed Successfully! Thank you for shopping with AKKI LATEST COLLECTIONS.")
-                    st.session_state.cart = []
+                    if not cust_name.strip() or not cust_addr.strip():
+                        st.error("Please enter your name and delivery address.")
+                    else:
+                        grouped = {}
+                        for cart_item in st.session_state.cart:
+                            pid = cart_item.get("id")
+                            key = pid if pid is not None else cart_item.get("title")
+                            if key not in grouped:
+                                grouped[key] = {
+                                    "product_id": pid,
+                                    "title": cart_item.get("title"),
+                                    "quantity": 0,
+                                }
+                            grouped[key]["quantity"] += 1
+                        payload = {
+                            "customer_name": cust_name.strip(),
+                            "phone": cust_phone.strip(),
+                            "shipping_address": cust_addr.strip(),
+                            "payment_method": pay_method,
+                            "items": list(grouped.values()),
+                        }
+                        try:
+                            resp = requests.post(f"{BACKEND_URL}/api/orders", json=payload, timeout=10)
+                            if resp.status_code in (200, 201):
+                                placed = resp.json()
+                                st.session_state.last_placed_order = placed
+                                st.session_state.cart = []
+                                st.success(
+                                    f"🎉 Order **{placed['order_code']}** Placed Successfully! "
+                                    f"(Tracking: {placed.get('tracking_number', '')})"
+                                )
+                                st.balloons()
+                            else:
+                                err_msg = resp.json().get("detail", resp.text) if resp.content else "Order failed."
+                                st.error(f"Could not place order: {err_msg}")
+                        except Exception as e:
+                            st.error(f"Backend error while placing order: {e}")
+
+                if st.session_state.get("last_placed_order"):
+                    if st.button("📦 View My Orders", use_container_width=True):
+                        navigate_to("orders")
                 if st.button("← Continue Shopping", use_container_width=True):
                     navigate_to("home")
+
+# ==============================================================================
+# PAGE 2B: MY ORDERS, ORDER TRACKING & CANCELLATION
+# ==============================================================================
+elif st.session_state.current_page == "orders":
+    st.markdown("### 📦 My Orders & Order Tracking")
+
+    top_c1, top_c2, top_c3 = st.columns([3, 1, 1], vertical_alignment="bottom")
+    with top_c1:
+        track_oid_input = st.text_input(
+            "Track Order by Order ID",
+            placeholder="Enter Order ID (e.g. ORD-1001) to track a specific order...",
+            key="track_order_search"
+        )
+    with top_c2:
+        track_clicked = st.button("🚚 Track Order", type="primary", use_container_width=True)
+    with top_c3:
+        if st.button("🔄 Refresh Orders", use_container_width=True):
+            st.rerun()
+
+    if track_clicked and track_oid_input.strip():
+        try:
+            t_resp = requests.get(f"{BACKEND_URL}/api/orders/{track_oid_input.strip()}", timeout=10)
+            if t_resp.status_code == 200:
+                tracked = t_resp.json()
+                with st.container(border=True):
+                    st.markdown(f"#### 🚚 Live Tracking: `{tracked['order_code']}` — **{tracked['status']}**")
+                    st.caption(
+                        f"Courier: **{tracked.get('courier_partner', 'Delhivery Express')}** | "
+                        f"AWB: `{tracked.get('tracking_number', 'N/A')}` | "
+                        f"Est. Delivery: **{tracked.get('estimated_delivery', '2-4 Business Days')}**"
+                    )
+                    steps = tracked.get("tracking_steps", [])
+                    if steps:
+                        step_cols = st.columns(len(steps))
+                        for idx, step in enumerate(steps):
+                            with step_cols[idx]:
+                                icon = "❌" if step["step"] == "Cancelled" else ("✅" if step["completed"] else "⏳")
+                                weight = "700" if step.get("current") else "400"
+                                color = "#d32f2f" if step["step"] == "Cancelled" else ("#2e7d32" if step["completed"] else "#757575")
+                                st.markdown(
+                                    f"<div style='text-align:center; padding:8px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0;'>"
+                                    f"<div style='font-size:18px;'>{icon}</div>"
+                                    f"<div style='font-size:12px; font-weight:{weight}; color:{color};'>{step['step']}</div>"
+                                    f"</div>",
+                                    unsafe_allow_html=True
+                                )
+            else:
+                st.warning(f"Order `{track_oid_input.strip()}` was not found.")
+        except Exception as e:
+            st.error(f"Error tracking order: {e}")
+
+    st.markdown("---")
+    st.markdown("#### 🧾 Ordered List")
+
+    try:
+        orders_resp = requests.get(f"{BACKEND_URL}/api/orders", params={"limit": 50}, timeout=10)
+        orders_list = orders_resp.json() if orders_resp.status_code == 200 else []
+    except Exception as e:
+        orders_list = []
+        st.error(f"Could not load orders from backend: {e}")
+
+    if not orders_list:
+        with st.container(border=True):
+            st.info("You haven't placed any orders yet. Add items to your cart or ask **Ask Akki** to place an order!")
+            if st.button("🛍️ Browse Collections", type="primary"):
+                navigate_to("home")
+    else:
+        for order in orders_list:
+            status_val = order.get("status", "Order Placed")
+            if status_val == "Cancelled":
+                badge_bg, badge_fg = "#fdecea", "#c62828"
+            elif status_val == "Delivered":
+                badge_bg, badge_fg = "#e8f5e9", "#2e7d32"
+            else:
+                badge_bg, badge_fg = "#e8f0fe", "#1a73e8"
+
+            with st.container(border=True):
+                h1, h2, h3 = st.columns([2, 2, 1.2], vertical_alignment="center")
+                with h1:
+                    st.markdown(
+                        f"**Order `{order['order_code']}`** &nbsp; "
+                        f"<span style='background:{badge_bg}; color:{badge_fg}; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700;'>{status_val}</span>",
+                        unsafe_allow_html=True
+                    )
+                    st.caption(f"Placed on: {order.get('created_at', '')} | Customer: {order.get('customer_name', '')}")
+                with h2:
+                    st.markdown(
+                        f"**Total:** ₹{order.get('total_amount', 0):,.0f} &nbsp;|&nbsp; **Payment:** {order.get('payment_method', 'COD')}"
+                    )
+                    st.caption(f"Courier: {order.get('courier_partner', '')} • AWB: `{order.get('tracking_number', '')}`")
+                with h3:
+                    can_cancel = status_val not in ("Cancelled", "Delivered", "Out for Delivery")
+                    if can_cancel:
+                        if st.button("❌ Cancel Order", key=f"cancel_btn_{order['order_code']}", use_container_width=True):
+                            try:
+                                c_resp = requests.post(
+                                    f"{BACKEND_URL}/api/orders/{order['order_code']}/cancel",
+                                    json={"reason": "Cancelled by customer from My Orders"},
+                                    timeout=10
+                                )
+                                if c_resp.status_code == 200:
+                                    st.success(f"Order {order['order_code']} cancelled.")
+                                    st.rerun()
+                                else:
+                                    st.error(c_resp.json().get("detail", "Could not cancel order."))
+                            except Exception as ce:
+                                st.error(f"Error cancelling order: {ce}")
+
+                # Tracking progress bar
+                steps = order.get("tracking_steps", [])
+                if steps:
+                    s_cols = st.columns(len(steps))
+                    for idx, step in enumerate(steps):
+                        with s_cols[idx]:
+                            icon = "❌" if step["step"] == "Cancelled" else ("✅" if step["completed"] else "⚪")
+                            color = "#c62828" if step["step"] == "Cancelled" else ("#2e7d32" if step["completed"] else "#9e9e9e")
+                            st.markdown(
+                                f"<div style='font-size:11px; text-align:center; color:{color}; font-weight:600;'>{icon} {step['step']}</div>",
+                                unsafe_allow_html=True
+                            )
+
+                # Items in this order
+                with st.expander(f"View {len(order.get('items', []))} item(s) & shipping details"):
+                    st.caption(f"📍 **Shipping Address:** {order.get('shipping_address', '')} | 📞 {order.get('phone', 'N/A')}")
+                    if order.get("cancellation_reason"):
+                        st.warning(f"Cancellation Reason: {order['cancellation_reason']}")
+                    for it in order.get("items", []):
+                        st.markdown(
+                            f"- **{it.get('title')}** × {it.get('quantity', 1)} — ₹{it.get('price', 0):,.0f}"
+                        )
 
 # ==============================================================================
 # PAGE 3: FLIPKART STYLE PRODUCT DETAILS PAGE
@@ -2014,7 +2200,7 @@ def render_ask_akki_chatbot():
                 st.session_state.akki_processing = query
                 st.rerun()
 
-            # 7. Answer the pending question (RAG logic unchanged) with the indicator above the input
+            # 7. Answer the pending question using the Ask Akki Tool-Calling Agent (with RAG fallback)
             pending_query = st.session_state.get("akki_processing")
             if pending_query:
                 st.session_state.akki_processing = None
@@ -2024,7 +2210,20 @@ def render_ask_akki_chatbot():
                     unsafe_allow_html=True
                 )
                 try:
-                    if retrieve_documents and generate_answer:
+                    if run_ask_akki_agent:
+                        agent_res = run_ask_akki_agent(
+                            user_message=pending_query,
+                            chat_history=st.session_state.akki_chat_history[:-1],
+                            cart_items=st.session_state.cart,
+                            verbose=True,
+                        )
+                        answer = agent_res.get("answer", "I could not process that request.")
+                        if agent_res.get("order_placed") and st.session_state.cart:
+                            # Clear cart if the user placed an order from their cart via Ask Akki
+                            if "cart" in pending_query.lower():
+                                st.session_state.cart = []
+                        sys.stdout.flush()
+                    elif retrieve_documents and generate_answer:
                         res = retrieve_documents(pending_query, verbose=True)
                         chunks = res.get("chunks", [])
                         raw_answer = generate_answer(pending_query, chunks, verbose=True)
@@ -2035,9 +2234,9 @@ def render_ask_akki_chatbot():
                             evaluate_answer(pending_query, chunks, answer, verbose=True)
                         sys.stdout.flush()
                     else:
-                        answer = "Advanced RAG module could not be loaded."
+                        answer = "Ask Akki Agent module could not be loaded."
                 except Exception as e:
-                    answer = f"Sorry, I encountered an issue retrieving the answer: {str(e)}"
+                    answer = f"Sorry, I encountered an issue processing your request: {str(e)}"
 
                 st.session_state.akki_chat_history.append({
                     "role": "assistant",
