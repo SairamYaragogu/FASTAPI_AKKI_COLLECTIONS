@@ -1509,7 +1509,7 @@ elif st.session_state.current_page == "detail":
             # Interactive Flipkart Zoom and Thumbnail Component
             gallery_html = render_flipkart_gallery(images, product.get('title', ''))
             gallery_height = 510 if len(images) > 1 else 440
-            components.html(gallery_html, height=gallery_height)
+            st.iframe(gallery_html, height=gallery_height)
 
             # Flipkart Action Buttons
             btn_add_col, btn_buy_col = st.columns(2)
@@ -1943,7 +1943,7 @@ def render_ask_akki_chatbot():
                     unsafe_allow_html=True
                 )
                 # Auto-scroll ONLY the chat area to the latest message
-                components.html(
+                st.iframe(
                     """<script>
                     function akkiScrollDown() {
                         try {
@@ -1965,7 +1965,7 @@ def render_ask_akki_chatbot():
                     setTimeout(akkiScrollDown, 100);
                     setTimeout(akkiScrollDown, 400);
                     </script>""",
-                    height=0
+                    height=1
                 )
 
             # 3. "Akki is thinking..." indicator slot (sits right above the input box)
@@ -2033,6 +2033,7 @@ def render_ask_akki_chatbot():
                         # Advanced RAG Step 7: Answer Evaluation Technique (RAG Triad)
                         if evaluate_answer:
                             evaluate_answer(pending_query, chunks, answer, verbose=True)
+                        sys.stdout.flush()
                     else:
                         answer = "Advanced RAG module could not be loaded."
                 except Exception as e:

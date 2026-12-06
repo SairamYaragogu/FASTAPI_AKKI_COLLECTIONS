@@ -66,6 +66,12 @@ Full-stack E-Commerce Application inspired by **Flipkart** UI aesthetics, built 
 
 ---
 
+### 3. Ingestion for RAG documents
+```bash
+PS D:\SAIRAM\PYTHON\DEV_FASTAPI\FASTAPI_AKKI_COLLECTIONS> py .\adv_rag\config.py
+PS D:\SAIRAM\PYTHON\DEV_FASTAPI\FASTAPI_AKKI_COLLECTIONS> py .\adv_rag\ingest.py
+```
+
 ## 🔑 Admin Credentials
 - **Username**: `admin`
 - **Password**: `admin123`

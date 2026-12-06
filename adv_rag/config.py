@@ -1,8 +1,16 @@
 # Add your OpenAI API key here for this beginner demo.
 # Do not upload this file with a real API key to GitHub.
 import os
+import sys
 
 from dotenv import load_dotenv
+
+# Ensure real-time unbuffered log output in Streamlit/IDE consoles
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
 
 load_dotenv()
 
