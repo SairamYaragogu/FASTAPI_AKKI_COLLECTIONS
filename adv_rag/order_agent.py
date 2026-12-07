@@ -1,6 +1,8 @@
 import json
 import os
 import sys
+from json import tool
+
 import requests
 from typing import Any, Dict, List, Optional
 
@@ -21,7 +23,7 @@ from config import BACKEND_URL
 # ==============================================================================
 # 1. TOOLS (Action Functions)
 # ==============================================================================
-
+@tool
 def search_catalog(
     query: str = "",
     category: str = "",
@@ -59,7 +61,7 @@ def search_catalog(
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-
+@tool
 def place_order(
     items: List[Dict[str, Any]],
     customer_name: str,
@@ -85,7 +87,7 @@ def place_order(
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-
+@tool
 def list_orders(
     customer_name: str = "",
     phone: str = "",
@@ -110,7 +112,7 @@ def list_orders(
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-
+@tool
 def get_order_info(oid: str) -> Dict[str, Any]:
     """Track and retrieve full order details by Order ID / Order Code (e.g., ORD-1001)."""
     if not oid or not str(oid).strip():
@@ -125,7 +127,7 @@ def get_order_info(oid: str) -> Dict[str, Any]:
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-
+@tool
 def cancel_order(oid: str, reason: str = "Cancelled by customer via Ask Akki") -> Dict[str, Any]:
     """Cancel an existing order by Order ID / Order Code (e.g., ORD-1001)."""
     if not oid or not str(oid).strip():
@@ -143,7 +145,7 @@ def cancel_order(oid: str, reason: str = "Cancelled by customer via Ask Akki") -
     except Exception as e:
         return {"success": False, "error": str(e)}
 
-
+@tool
 def search_knowledge_base(question: str) -> Dict[str, Any]:
     """Answer store policy, shipping, return, payment, and general product questions via Advanced RAG."""
     try:

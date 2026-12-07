@@ -1513,7 +1513,6 @@ elif st.session_state.current_page == "cart":
                                     f"🎉 Order **{placed['order_code']}** Placed Successfully! "
                                     f"(Tracking: {placed.get('tracking_number', '')})"
                                 )
-                                st.balloons()
                             else:
                                 err_msg = resp.json().get("detail", resp.text) if resp.content else "Order failed."
                                 st.error(f"Could not place order: {err_msg}")
@@ -2205,7 +2204,7 @@ def render_ask_akki_chatbot():
             if pending_query:
                 st.session_state.akki_processing = None
                 status_slot.markdown(
-                    '<div class="akki-thinking"><span>Akki is thinking</span>'
+                    #'<div class="akki-thinking"><span>Akki is thinking</span>'
                     '<span class="akki-dots"><i></i><i></i><i></i></span></div>',
                     unsafe_allow_html=True
                 )
