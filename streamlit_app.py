@@ -2217,6 +2217,8 @@ def render_ask_akki_chatbot():
                             verbose=True,
                         )
                         answer = agent_res.get("answer", "I could not process that request.")
+                        if agent_res.get("support_notified") and "support team" not in answer.lower():
+                            answer += "\n\n📩 *Support Team has been notified on Slack.*"
                         if agent_res.get("order_placed") and st.session_state.cart:
                             # Clear cart if the user placed an order from their cart via Ask Akki
                             if "cart" in pending_query.lower():

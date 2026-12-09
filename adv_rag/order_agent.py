@@ -1,10 +1,15 @@
+import importlib.util
 import json
 import os
 import sys
-from json import tool
 
 import requests
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+
+def tool(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Decorator marking a function as an Ask Akki agent tool."""
+    return fn
 
 try:
     from .openai_service import client, CHAT_MODEL, generate_answer
@@ -17,7 +22,14 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from config import BACKEND_URL
+_root_cfg_path = os.path.join(PROJECT_ROOT, "config.py")
+_spec = importlib.util.spec_from_file_location("akki_root_config", _root_cfg_path)
+if _spec and _spec.loader:
+    _root_cfg = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_root_cfg)
+    BACKEND_URL = getattr(_root_cfg, "BACKEND_URL", "http://127.0.0.1:8000")
+else:
+    BACKEND_URL = f"http://{os.getenv('FASTAPI_HOST', '127.0.0.1')}:{os.getenv('FASTAPI_PORT', '8000')}"
 
 
 # ==============================================================================
@@ -156,6 +168,36 @@ def search_knowledge_base(question: str) -> Dict[str, Any]:
     except Exception as e:
         return {"success": False, "error": str(e)}
 
+@tool
+def notify_support_team(
+    issue_summary: str,
+    customer_name: str = "Customer",
+    customer_contact: str = "",
+    order_id: str = "",
+    category: str = "General Support",
+    priority: str = "Medium",
+) -> Dict[str, Any]:
+    """Escalate or forward a customer request, complaint, or support ticket to the #support-team Slack channel."""
+    if not issue_summary or not str(issue_summary).strip():
+        return {"success": False, "error": "issue_summary is required."}
+    payload = {
+        "issue_summary": str(issue_summary).strip(),
+        "customer_name": (customer_name or "Customer").strip(),
+        "customer_contact": (customer_contact or "").strip(),
+        "order_id": (order_id or "").strip(),
+        "category": (category or "General Support").strip(),
+        "priority": (priority or "Medium").strip(),
+        "source": "Ask Akki AI Agent",
+    }
+    try:
+        resp = requests.post(f"{BACKEND_URL}/api/support/notify", json=payload, timeout=10)
+        if resp.status_code == 200:
+            return resp.json()
+        detail = resp.json().get("detail", resp.text) if resp.content else f"HTTP {resp.status_code}"
+        return {"success": False, "error": detail}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
 
 # ==============================================================================
 # 2. TOOLS LIST (Bound to LLM)
@@ -269,6 +311,31 @@ TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "notify_support_team",
+            "description": "Automatically send a message to the #support-team Slack channel when a customer needs human support, reports a damaged/wrong item, requests a return/replacement, has a payment/refund complaint, or has an issue that cannot be resolved automatically.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_summary": {"type": "string", "description": "Clear summary of the customer's issue or request."},
+                    "customer_name": {"type": "string", "description": "Customer's name if known (default 'Customer')."},
+                    "customer_contact": {"type": "string", "description": "Customer's phone number or email if provided."},
+                    "order_id": {"type": "string", "description": "Related Order ID/Code if applicable (e.g., 'ORD-1001')."},
+                    "category": {
+                        "type": "string",
+                        "description": "Support category: 'Order Issue', 'Return/Replacement', 'Payment/Refund', 'Product Inquiry', 'Complaint', or 'General Support'.",
+                    },
+                    "priority": {
+                        "type": "string",
+                        "description": "Urgency level: 'Low', 'Medium', 'High', or 'Urgent'.",
+                    },
+                },
+                "required": ["issue_summary"],
+            },
+        },
+    },
 ]
 
 TOOL_REGISTRY = {
@@ -278,6 +345,7 @@ TOOL_REGISTRY = {
     "get_order_info": get_order_info,
     "cancel_order": cancel_order,
     "search_knowledge_base": search_knowledge_base,
+    "notify_support_team": notify_support_team,
 }
 
 
@@ -317,7 +385,8 @@ def run_ask_akki_agent(
         "3. View the customer's ordered list (`list_orders`).\n"
         "4. Track any order (`get_order_info`).\n"
         "5. Cancel an order (`cancel_order`).\n"
-        "6. Answer store policy, shipping, return, and product knowledge questions (`search_knowledge_base`).\n\n"
+        "6. Answer store policy, shipping, return, and product knowledge questions (`search_knowledge_base`).\n"
+        "7. Escalate or forward customer support requests, complaints, damaged/wrong item reports, return/replacement requests, or human-assistance requests to the Support Team on Slack (`notify_support_team`).\n\n"
         f"Current Shopping Cart Items: {cart_summary}\n\n"
         "Guidelines:\n"
         "- Always use the appropriate tool instead of guessing order details, order status, or product availability.\n"
@@ -326,6 +395,7 @@ def run_ask_akki_agent(
         "- When an order is placed, clearly show the Order Code (e.g., ORD-1001), items, total amount in ₹, status, courier partner, and tracking number.\n"
         "- When tracking an order (`get_order_info`), show the current status, courier partner, AWB tracking number, estimated delivery, and progress steps.\n"
         "- If the user asks to see their orders, call `list_orders` and format them cleanly.\n"
+        "- When a customer asks to speak to support/human, reports a damaged/defective/wrong product, requests a return/replacement, or has an unresolved complaint, call `notify_support_team` immediately with all relevant details (order_id, customer_name, customer_contact, issue_summary, category, priority) and confirm to the customer that the Support Team has been notified.\n"
         "- Keep responses concise, polite, and easy to read in a small chat window."
     )
 
@@ -345,6 +415,7 @@ def run_ask_akki_agent(
     tools_used: List[str] = []
     order_placed = False
     order_cancelled = False
+    support_notified = False
     max_iterations = 6
 
     if verbose:
@@ -372,6 +443,7 @@ def run_ask_akki_agent(
                 "tools_used": tools_used,
                 "order_placed": order_placed,
                 "order_cancelled": order_cancelled,
+                "support_notified": support_notified,
             }
 
         # Append the assistant message containing tool_calls
@@ -413,6 +485,8 @@ def run_ask_akki_agent(
                 order_placed = True
             if fn_name == "cancel_order" and tool_result.get("success"):
                 order_cancelled = True
+            if fn_name == "notify_support_team" and tool_result.get("success"):
+                support_notified = True
 
             if verbose:
                 print(f"   📦 [TOOL RESPONSE] {str(tool_result)[:200]}...")
@@ -428,4 +502,5 @@ def run_ask_akki_agent(
         "tools_used": tools_used,
         "order_placed": order_placed,
         "order_cancelled": order_cancelled,
+        "support_notified": support_notified,
     }

@@ -113,3 +113,21 @@ class OrderResponse(BaseModel):
     updated_at: Optional[str] = None
     items: List[OrderItemResponse] = Field(default_factory=list)
     tracking_steps: List[dict] = Field(default_factory=list)
+
+
+class SupportNotifyRequest(BaseModel):
+    issue_summary: str = Field(..., min_length=1)
+    customer_name: Optional[str] = "Customer"
+    customer_contact: Optional[str] = ""
+    order_id: Optional[str] = ""
+    category: Optional[str] = "General Support"
+    priority: Optional[str] = "Medium"
+    source: Optional[str] = "Ask Akki AI Agent"
+
+
+class SupportNotifyResponse(BaseModel):
+    success: bool
+    message: str
+    channel: Optional[str] = None
+    ts: Optional[str] = None
+    skipped: bool = False

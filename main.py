@@ -11,10 +11,12 @@ from database import init_db
 from models import (
     ProductResponse, ProductCreate, CategorySummary,
     AdminLoginRequest, AdminLoginResponse, ExcelUploadResponse,
-    OrderCreate, OrderResponse, OrderCancelRequest, OrderStatusUpdateRequest
+    OrderCreate, OrderResponse, OrderCancelRequest, OrderStatusUpdateRequest,
+    SupportNotifyRequest, SupportNotifyResponse
 )
 from excel_service import parse_stock_excel
 import repository as repo
+from slack_service import send_support_message, notify_order_placed, notify_order_cancelled
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("akki_backend")
@@ -199,6 +201,10 @@ def place_order(order_req: OrderCreate):
     """Place a new customer order."""
     try:
         order = repo.create_order(order_req.model_dump())
+        try:
+            notify_order_placed(order)
+        except Exception as slack_err:
+            logger.warning(f"Slack order-placed notification failed: {slack_err}")
         return order
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -236,6 +242,10 @@ def cancel_order(oid: str, req: Optional[OrderCancelRequest] = None):
         raise HTTPException(status_code=404, detail=message)
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+    try:
+        notify_order_cancelled(order, reason=reason)
+    except Exception as slack_err:
+        logger.warning(f"Slack order-cancelled notification failed: {slack_err}")
     return {"success": True, "message": message, "order": order}
 
 
@@ -248,6 +258,36 @@ def update_order_status(oid: str, req: OrderStatusUpdateRequest):
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
     return {"success": True, "message": message, "order": order}
+
+
+# ==============================================================================
+# SLACK SUPPORT NOTIFICATION ENDPOINT
+# ==============================================================================
+
+@app.post("/api/support/notify", response_model=SupportNotifyResponse, tags=["Support"])
+def notify_support_team(req: SupportNotifyRequest):
+    """Send a customer support escalation/request message to the #support-team Slack channel."""
+    res = send_support_message(
+        issue_summary=req.issue_summary,
+        customer_name=req.customer_name or "Customer",
+        customer_contact=req.customer_contact or "",
+        order_id=req.order_id or "",
+        category=req.category or "General Support",
+        priority=req.priority or "Medium",
+        source=req.source or "Ask Akki AI Agent",
+    )
+    if res.get("success"):
+        return SupportNotifyResponse(
+            success=True,
+            message="Support team notified on Slack.",
+            channel=res.get("channel"),
+            ts=res.get("ts"),
+        )
+    return SupportNotifyResponse(
+        success=False,
+        message=res.get("error", "Failed to notify support team on Slack."),
+        skipped=bool(res.get("skipped", False)),
+    )
 
 
 if __name__ == "__main__":
