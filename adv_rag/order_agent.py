@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import sys
 
 import requests
@@ -180,11 +181,36 @@ def notify_support_team(
     """Escalate or forward a customer request, complaint, or support ticket to the #support-team Slack channel."""
     if not issue_summary or not str(issue_summary).strip():
         return {"success": False, "error": "issue_summary is required."}
+
+    resolved_order_id = (order_id or "").strip()
+    if not resolved_order_id:
+        match = re.search(r"\bORD-\d+\b", str(issue_summary), re.IGNORECASE)
+        if match:
+            resolved_order_id = match.group(0).upper()
+
+    resolved_name = (customer_name or "").strip()
+    resolved_contact = (customer_contact or "").strip()
+    needs_name = not resolved_name or resolved_name.lower() in ("customer", "unknown", "n/a", "not provided")
+    needs_contact = not resolved_contact or resolved_contact.lower() in ("not provided", "n/a", "none", "unknown")
+
+    if resolved_order_id and (needs_name or needs_contact):
+        try:
+            o_resp = requests.get(f"{BACKEND_URL}/api/orders/{resolved_order_id}", timeout=5)
+            if o_resp.status_code == 200:
+                order_data = o_resp.json()
+                resolved_order_id = order_data.get("order_code") or resolved_order_id
+                if needs_name and order_data.get("customer_name"):
+                    resolved_name = str(order_data["customer_name"]).strip()
+                if needs_contact and order_data.get("phone"):
+                    resolved_contact = str(order_data["phone"]).strip()
+        except Exception:
+            pass
+
     payload = {
         "issue_summary": str(issue_summary).strip(),
-        "customer_name": (customer_name or "Customer").strip(),
-        "customer_contact": (customer_contact or "").strip(),
-        "order_id": (order_id or "").strip(),
+        "customer_name": resolved_name or "Customer",
+        "customer_contact": resolved_contact,
+        "order_id": resolved_order_id,
         "category": (category or "General Support").strip(),
         "priority": (priority or "Medium").strip(),
         "source": "Ask Akki AI Agent",
@@ -395,7 +421,7 @@ def run_ask_akki_agent(
         "- When an order is placed, clearly show the Order Code (e.g., ORD-1001), items, total amount in ₹, status, courier partner, and tracking number.\n"
         "- When tracking an order (`get_order_info`), show the current status, courier partner, AWB tracking number, estimated delivery, and progress steps.\n"
         "- If the user asks to see their orders, call `list_orders` and format them cleanly.\n"
-        "- When a customer asks to speak to support/human, reports a damaged/defective/wrong product, requests a return/replacement, or has an unresolved complaint, call `notify_support_team` immediately with all relevant details (order_id, customer_name, customer_contact, issue_summary, category, priority) and confirm to the customer that the Support Team has been notified.\n"
+        "- When a customer asks to speak to support/human, reports a damaged/defective/wrong product, requests a return/replacement, or has an unresolved complaint, if an Order ID is mentioned and customer name/contact are not in the chat, call `get_order_info` first (or pass `order_id`) and then call `notify_support_team` immediately with all relevant details (order_id, customer_name, customer_contact, issue_summary, category, priority) and confirm to the customer that the Support Team has been notified.\n"
         "- Keep responses concise, polite, and easy to read in a small chat window."
     )
 

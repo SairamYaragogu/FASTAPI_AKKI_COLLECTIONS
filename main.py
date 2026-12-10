@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import logging
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Depends, status
@@ -267,11 +268,35 @@ def update_order_status(oid: str, req: OrderStatusUpdateRequest):
 @app.post("/api/support/notify", response_model=SupportNotifyResponse, tags=["Support"])
 def notify_support_team(req: SupportNotifyRequest):
     """Send a customer support escalation/request message to the #support-team Slack channel."""
+    resolved_order_id = (req.order_id or "").strip()
+    if not resolved_order_id and req.issue_summary:
+        match = re.search(r"\bORD-\d+\b", req.issue_summary, re.IGNORECASE)
+        if match:
+            resolved_order_id = match.group(0).upper()
+
+    resolved_name = (req.customer_name or "").strip()
+    resolved_contact = (req.customer_contact or "").strip()
+
+    needs_name = not resolved_name or resolved_name.lower() in ("customer", "unknown", "n/a", "not provided")
+    needs_contact = not resolved_contact or resolved_contact.lower() in ("not provided", "n/a", "none", "unknown")
+
+    if resolved_order_id and (needs_name or needs_contact):
+        try:
+            order = repo.get_order_by_identifier(resolved_order_id)
+            if order:
+                resolved_order_id = order.get("order_code") or resolved_order_id
+                if needs_name and order.get("customer_name"):
+                    resolved_name = str(order["customer_name"]).strip()
+                if needs_contact and order.get("phone"):
+                    resolved_contact = str(order["phone"]).strip()
+        except Exception as e:
+            logger.warning(f"Could not enrich support notification from order '{resolved_order_id}': {e}")
+
     res = send_support_message(
         issue_summary=req.issue_summary,
-        customer_name=req.customer_name or "Customer",
-        customer_contact=req.customer_contact or "",
-        order_id=req.order_id or "",
+        customer_name=resolved_name or "Customer",
+        customer_contact=resolved_contact,
+        order_id=resolved_order_id,
         category=req.category or "General Support",
         priority=req.priority or "Medium",
         source=req.source or "Ask Akki AI Agent",

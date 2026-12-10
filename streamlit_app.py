@@ -7,6 +7,7 @@ import io
 import os
 import sys
 import re
+import html
 from config import BACKEND_URL, ADMIN_USERNAME, ADMIN_PASSWORD
 
 # Advanced RAG integration
@@ -1426,7 +1427,7 @@ elif st.session_state.current_page == "cart":
                             f"<div class='price-row'><span class='selling-price'>₹{price:,.0f}</span> <span class='mrp-price'>₹{mrp:,.0f}</span> <span class='discount-pct'>{item.get('discount_pct', 35)}% off</span></div>",
                             unsafe_allow_html=True)
                         st.markdown(
-                            "<div class='cart-item-delivery'>Delivery by Tomorrow | <span style='color: #388e3c; font-weight: 600;'>Free ₹40</span></div>",
+                            "<div class='cart-item-delivery'>Delivery by Tomorrow | <span style='color: #388e3c; font-weight: 600;'>Free</span> <span style='text-decoration: line-through; color: #878787; font-weight: 400;'>₹40</span></div>",
                             unsafe_allow_html=True)
                     with c3:
                         if st.button("Remove", key=f"del_cart_{idx}", use_container_width=True):
@@ -1529,92 +1530,274 @@ elif st.session_state.current_page == "cart":
 # PAGE 2B: MY ORDERS, ORDER TRACKING & CANCELLATION
 # ==============================================================================
 elif st.session_state.current_page == "orders":
-    st.markdown("### 📦 My Orders & Order Tracking")
+    # Helper to render a connected horizontal tracking stepper
+    def _render_tracking_stepper(steps_list, compact=False):
+        if not steps_list:
+            return ""
+        total_steps = len(steps_list)
+        node_size = "26px" if compact else "32px"
+        font_sz = "11.5px" if compact else "12.5px"
+        pad_v = "12px 8px 6px 8px" if compact else "16px 12px 8px 12px"
+        items_html = []
+        for idx, step in enumerate(steps_list):
+            step_name = html.escape(str(step.get("step", "")))
+            is_cancelled = step_name == "Cancelled"
+            is_completed = bool(step.get("completed"))
+            is_current = bool(step.get("current"))
 
-    top_c1, top_c2, top_c3 = st.columns([3, 1, 1], vertical_alignment="bottom")
-    with top_c1:
-        track_oid_input = st.text_input(
-            "Track Order by Order ID",
-            placeholder="Enter Order ID (e.g. ORD-1001) to track a specific order...",
-            key="track_order_search"
-        )
-    with top_c2:
-        track_clicked = st.button("🚚 Track Order", type="primary", use_container_width=True)
-    with top_c3:
-        if st.button("🔄 Refresh Orders", use_container_width=True):
-            st.rerun()
-
-    if track_clicked and track_oid_input.strip():
-        try:
-            t_resp = requests.get(f"{BACKEND_URL}/api/orders/{track_oid_input.strip()}", timeout=10)
-            if t_resp.status_code == 200:
-                tracked = t_resp.json()
-                with st.container(border=True):
-                    st.markdown(f"#### 🚚 Live Tracking: `{tracked['order_code']}` — **{tracked['status']}**")
-                    st.caption(
-                        f"Courier: **{tracked.get('courier_partner', 'Delhivery Express')}** | "
-                        f"AWB: `{tracked.get('tracking_number', 'N/A')}` | "
-                        f"Est. Delivery: **{tracked.get('estimated_delivery', '2-4 Business Days')}**"
-                    )
-                    steps = tracked.get("tracking_steps", [])
-                    if steps:
-                        step_cols = st.columns(len(steps))
-                        for idx, step in enumerate(steps):
-                            with step_cols[idx]:
-                                icon = "❌" if step["step"] == "Cancelled" else ("✅" if step["completed"] else "⏳")
-                                weight = "700" if step.get("current") else "400"
-                                color = "#d32f2f" if step["step"] == "Cancelled" else ("#2e7d32" if step["completed"] else "#757575")
-                                st.markdown(
-                                    f"<div style='text-align:center; padding:8px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0;'>"
-                                    f"<div style='font-size:18px;'>{icon}</div>"
-                                    f"<div style='font-size:12px; font-weight:{weight}; color:{color};'>{step['step']}</div>"
-                                    f"</div>",
-                                    unsafe_allow_html=True
-                                )
+            if is_cancelled:
+                circle_bg = "#dc2626"
+                circle_border = "#dc2626"
+                circle_fg = "#ffffff"
+                icon_txt = "✕"
+                label_color = "#b91c1c"
+                label_weight = "700"
+                ring_shadow = "0 0 0 4px rgba(220, 38, 38, 0.16)"
+            elif is_current:
+                circle_bg = "#2874f0"
+                circle_border = "#2874f0"
+                circle_fg = "#ffffff"
+                icon_txt = "✓"
+                label_color = "#1d4ed8"
+                label_weight = "700"
+                ring_shadow = "0 0 0 4px rgba(40, 116, 240, 0.18)"
+            elif is_completed:
+                circle_bg = "#16a34a"
+                circle_border = "#16a34a"
+                circle_fg = "#ffffff"
+                icon_txt = "✓"
+                label_color = "#15803d"
+                label_weight = "600"
+                ring_shadow = "none"
             else:
-                st.warning(f"Order `{track_oid_input.strip()}` was not found.")
-        except Exception as e:
-            st.error(f"Error tracking order: {e}")
+                circle_bg = "#ffffff"
+                circle_border = "#cbd5e1"
+                circle_fg = "#94a3b8"
+                icon_txt = str(idx + 1)
+                label_color = "#64748b"
+                label_weight = "500"
+                ring_shadow = "none"
 
-    st.markdown("---")
-    st.markdown("#### 🧾 Ordered List")
+            # Left connector line
+            if idx == 0:
+                left_line = "<div style='flex:1; height:3px; background:transparent;'></div>"
+            else:
+                if is_cancelled:
+                    left_color = "#fca5a5"
+                elif is_completed or is_current:
+                    left_color = "#16a34a" if not is_current else "#2874f0"
+                else:
+                    left_color = "#e2e8f0"
+                left_line = f"<div style='flex:1; height:3px; background:{left_color}; border-radius:2px;'></div>"
 
+            # Right connector line
+            if idx == total_steps - 1:
+                right_line = "<div style='flex:1; height:3px; background:transparent;'></div>"
+            else:
+                next_step = steps_list[idx + 1]
+                next_cancelled = next_step.get("step") == "Cancelled"
+                next_active = bool(next_step.get("completed")) or bool(next_step.get("current"))
+                if next_cancelled:
+                    right_color = "#fca5a5"
+                elif next_active:
+                    right_color = "#2874f0" if next_step.get("current") else "#16a34a"
+                else:
+                    right_color = "#e2e8f0"
+                right_line = f"<div style='flex:1; height:3px; background:{right_color}; border-radius:2px;'></div>"
+
+            node_html = (
+                f"<div style='flex:1; display:flex; flex-direction:column; align-items:center; min-width:80px;'>"
+                f"<div style='display:flex; align-items:center; width:100%;'>"
+                f"{left_line}"
+                f"<div style='width:{node_size}; height:{node_size}; border-radius:50%; background:{circle_bg}; border:2px solid {circle_border}; color:{circle_fg}; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; box-shadow:{ring_shadow}; flex-shrink:0;'>{icon_txt}</div>"
+                f"{right_line}"
+                f"</div>"
+                f"<div style='margin-top:6px; font-size:{font_sz}; font-weight:{label_weight}; color:{label_color}; text-align:center; line-height:1.25;'>{step_name}</div>"
+                f"</div>"
+            )
+            items_html.append(node_html)
+
+        return (
+            f"<div style='display:flex; align-items:flex-start; justify-content:space-between; width:100%; padding:{pad_v}; overflow-x:auto; gap:2px;'>"
+            + "".join(items_html)
+            + "</div>"
+        )
+
+    def _status_style(status_val):
+        if status_val == "Cancelled":
+            return "#fef2f2", "#dc2626", "#fecaca", "●"
+        if status_val == "Delivered":
+            return "#ecfdf5", "#15803d", "#bbf7d0", "●"
+        if status_val == "Out for Delivery":
+            return "#fff7ed", "#c2410c", "#fed7aa", "●"
+        return "#eff6ff", "#1d4ed8", "#bfdbfe", "●"
+
+    # Fetch orders upfront so the hero banner can display live summary stats
+    orders_load_error = None
     try:
         orders_resp = requests.get(f"{BACKEND_URL}/api/orders", params={"limit": 50}, timeout=10)
         orders_list = orders_resp.json() if orders_resp.status_code == 200 else []
     except Exception as e:
         orders_list = []
-        st.error(f"Could not load orders from backend: {e}")
+        orders_load_error = e
+
+    total_orders_cnt = len(orders_list)
+    delivered_cnt = sum(1 for o in orders_list if o.get("status") == "Delivered")
+    cancelled_cnt = sum(1 for o in orders_list if o.get("status") == "Cancelled")
+    active_cnt = total_orders_cnt - delivered_cnt - cancelled_cnt
+
+    # Hero Banner
+    st.markdown(
+        f"<div style='background:linear-gradient(135deg, #1e3a8a 0%, #2874f0 55%, #3b82f6 100%); border-radius:14px; padding:22px 28px; color:#ffffff; margin-bottom:18px; box-shadow:0 8px 24px rgba(40, 116, 240, 0.18); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;'>"
+        f"<div>"
+        f"<div style='font-size:12px; font-weight:600; letter-spacing:1px; text-transform:uppercase; color:#bfdbfe; margin-bottom:4px;'>Akki Collections • Order Center</div>"
+        f"<div style='font-size:24px; font-weight:800; letter-spacing:-0.3px; margin-bottom:4px;'>📦 My Orders &amp; Order Tracking</div>"
+        f"<div style='font-size:13.5px; color:#dbeafe;'>Track real-time shipment milestones, inspect courier details, or manage active orders.</div>"
+        f"</div>"
+        f"<div style='display:flex; gap:10px; flex-wrap:wrap;'>"
+        f"<div style='background:rgba(255,255,255,0.14); backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,0.22); border-radius:10px; padding:10px 16px; text-align:center; min-width:86px;'>"
+        f"<div style='font-size:20px; font-weight:800; line-height:1.1;'>{total_orders_cnt}</div>"
+        f"<div style='font-size:11px; color:#dbeafe; margin-top:2px;'>Total Orders</div>"
+        f"</div>"
+        f"<div style='background:rgba(255,255,255,0.14); backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,0.22); border-radius:10px; padding:10px 16px; text-align:center; min-width:86px;'>"
+        f"<div style='font-size:20px; font-weight:800; line-height:1.1; color:#fde047;'>{active_cnt}</div>"
+        f"<div style='font-size:11px; color:#dbeafe; margin-top:2px;'>In Progress</div>"
+        f"</div>"
+        f"<div style='background:rgba(255,255,255,0.14); backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,0.22); border-radius:10px; padding:10px 16px; text-align:center; min-width:86px;'>"
+        f"<div style='font-size:20px; font-weight:800; line-height:1.1; color:#86efac;'>{delivered_cnt}</div>"
+        f"<div style='font-size:11px; color:#dbeafe; margin-top:2px;'>Delivered</div>"
+        f"</div>"
+        f"</div>"
+        f"</div>",
+        unsafe_allow_html=True
+    )
+
+    # Search & Track Bar Card
+    with st.container(border=True):
+        st.markdown(
+            "<div style='font-size:14px; font-weight:700; color:#0f172a; margin-bottom:2px;'>🔍 Quick Order Lookup</div>"
+            "<div style='font-size:12.5px; color:#64748b; margin-bottom:10px;'>Enter your Order ID to view live courier status and delivery progress.</div>",
+            unsafe_allow_html=True
+        )
+        top_c1, top_c2, top_c3 = st.columns([3.2, 1, 1], vertical_alignment="bottom")
+        with top_c1:
+            track_oid_input = st.text_input(
+                "Track Order by Order ID",
+                placeholder="Enter Order ID (e.g. ORD-1001) to track a specific order...",
+                key="track_order_search",
+                label_visibility="collapsed"
+            )
+        with top_c2:
+            track_clicked = st.button("🚚 Track Order", type="primary", use_container_width=True)
+        with top_c3:
+            if st.button("🔄 Refresh Orders", use_container_width=True):
+                st.rerun()
+
+    # Live Tracking Spotlight Card
+    if track_clicked and track_oid_input.strip():
+        try:
+            t_resp = requests.get(f"{BACKEND_URL}/api/orders/{track_oid_input.strip()}", timeout=10)
+            if t_resp.status_code == 200:
+                tracked = t_resp.json()
+                t_status = tracked.get("status", "Order Placed")
+                t_bg, t_fg, t_border, t_dot = _status_style(t_status)
+                t_code = html.escape(str(tracked.get("order_code", "")))
+                t_courier = html.escape(str(tracked.get("courier_partner", "Delhivery Express")))
+                t_awb = html.escape(str(tracked.get("tracking_number", "N/A")))
+                t_eta = html.escape(str(tracked.get("estimated_delivery", "2-4 Business Days")))
+
+                with st.container(border=True):
+                    st.markdown(
+                        f"<div style='border-left:4px solid #2874f0; padding-left:14px; margin-bottom:12px;'>"
+                        f"<div style='display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;'>"
+                        f"<div style='display:flex; align-items:center; gap:10px; flex-wrap:wrap;'>"
+                        f"<span style='font-size:17px; font-weight:800; color:#0f172a;'>🚚 Live Tracking</span>"
+                        f"<span style='background:#f1f5f9; color:#0f172a; font-family:monospace; font-size:13px; font-weight:700; padding:4px 10px; border-radius:6px; border:1px solid #e2e8f0;'>{t_code}</span>"
+                        f"<span style='background:{t_bg}; color:{t_fg}; border:1px solid {t_border}; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700;'>{t_dot} {html.escape(t_status)}</span>"
+                        f"</div>"
+                        f"<div style='background:#eff6ff; color:#1d4ed8; font-size:12.5px; font-weight:600; padding:5px 12px; border-radius:8px; border:1px solid #bfdbfe;'>📅 Est. Delivery: {t_eta}</div>"
+                        f"</div>"
+                        f"<div style='display:flex; flex-wrap:wrap; gap:16px; margin-top:8px; font-size:12.5px; color:#475569;'>"
+                        f"<span>🚛 <b>Courier:</b> {t_courier}</span>"
+                        f"<span>🔖 <b>AWB:</b> <span style='font-family:monospace; background:#f8fafc; padding:2px 6px; border-radius:4px; border:1px solid #e2e8f0;'>{t_awb}</span></span>"
+                        f"</div>"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+                    steps = tracked.get("tracking_steps", [])
+                    if steps:
+                        st.markdown(_render_tracking_stepper(steps, compact=False), unsafe_allow_html=True)
+            else:
+                st.warning(f"Order `{track_oid_input.strip()}` was not found.")
+        except Exception as e:
+            st.error(f"Error tracking order: {e}")
+
+    # Section Header for Ordered List
+    st.markdown(
+        f"<div style='display:flex; align-items:center; justify-content:space-between; margin:18px 0 12px 0;'>"
+        f"<div style='display:flex; align-items:center; gap:10px;'>"
+        f"<span style='font-size:19px; font-weight:800; color:#0f172a;'>🧾 Ordered List</span>"
+        f"<span style='background:#e2e8f0; color:#334155; font-size:12px; font-weight:700; padding:2px 10px; border-radius:999px;'>{total_orders_cnt}</span>"
+        f"</div>"
+        f"</div>",
+        unsafe_allow_html=True
+    )
+
+    if orders_load_error is not None:
+        st.error(f"Could not load orders from backend: {orders_load_error}")
 
     if not orders_list:
         with st.container(border=True):
-            st.info("You haven't placed any orders yet. Add items to your cart or ask **Ask Akki** to place an order!")
-            if st.button("🛍️ Browse Collections", type="primary"):
-                navigate_to("home")
+            st.markdown(
+                "<div style='text-align:center; padding:28px 16px;'>"
+                "<div style='font-size:40px; margin-bottom:8px;'>🛍️</div>"
+                "<div style='font-size:17px; font-weight:700; color:#0f172a; margin-bottom:4px;'>No orders placed yet</div>"
+                "<div style='font-size:13.5px; color:#64748b; margin-bottom:14px;'>Add items to your cart or ask <b>Ask Akki</b> to place your first order!</div>"
+                "</div>",
+                unsafe_allow_html=True
+            )
+            _, empty_btn_col, _ = st.columns([2, 1.5, 2])
+            with empty_btn_col:
+                if st.button("🛍️ Browse Collections", type="primary", use_container_width=True):
+                    navigate_to("home")
     else:
         for order in orders_list:
             status_val = order.get("status", "Order Placed")
-            if status_val == "Cancelled":
-                badge_bg, badge_fg = "#fdecea", "#c62828"
-            elif status_val == "Delivered":
-                badge_bg, badge_fg = "#e8f5e9", "#2e7d32"
-            else:
-                badge_bg, badge_fg = "#e8f0fe", "#1a73e8"
+            badge_bg, badge_fg, badge_border, badge_dot = _status_style(status_val)
+
+            o_code = html.escape(str(order.get("order_code", "")))
+            o_created = html.escape(str(order.get("created_at", "")))
+            o_customer = html.escape(str(order.get("customer_name", "")))
+            o_total = order.get("total_amount", 0)
+            o_payment = html.escape(str(order.get("payment_method", "COD")))
+            o_courier = html.escape(str(order.get("courier_partner", "")))
+            o_awb = html.escape(str(order.get("tracking_number", "")))
 
             with st.container(border=True):
-                h1, h2, h3 = st.columns([2, 2, 1.2], vertical_alignment="center")
+                h1, h2, h3 = st.columns([2.2, 2, 1.1], vertical_alignment="center")
                 with h1:
                     st.markdown(
-                        f"**Order `{order['order_code']}`** &nbsp; "
-                        f"<span style='background:{badge_bg}; color:{badge_fg}; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700;'>{status_val}</span>",
+                        f"<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;'>"
+                        f"<span style='font-size:15px; font-weight:700; color:#0f172a;'>Order</span>"
+                        f"<span style='background:#f1f5f9; color:#0f172a; font-family:monospace; font-size:13px; font-weight:700; padding:3px 9px; border-radius:6px; border:1px solid #e2e8f0;'>{o_code}</span>"
+                        f"<span style='background:{badge_bg}; color:{badge_fg}; border:1px solid {badge_border}; padding:3px 11px; border-radius:999px; font-size:12px; font-weight:700;'>{badge_dot} {html.escape(status_val)}</span>"
+                        f"</div>"
+                        f"<div style='font-size:12.5px; color:#64748b;'>"
+                        f"🕒 {o_created} &nbsp;•&nbsp; 👤 <b style='color:#334155;'>{o_customer}</b>"
+                        f"</div>",
                         unsafe_allow_html=True
                     )
-                    st.caption(f"Placed on: {order.get('created_at', '')} | Customer: {order.get('customer_name', '')}")
                 with h2:
                     st.markdown(
-                        f"**Total:** ₹{order.get('total_amount', 0):,.0f} &nbsp;|&nbsp; **Payment:** {order.get('payment_method', 'COD')}"
+                        f"<div style='display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px;'>"
+                        f"<span style='font-size:17px; font-weight:800; color:#0f172a;'>₹{o_total:,.0f}</span>"
+                        f"<span style='background:#f8fafc; color:#475569; border:1px solid #e2e8f0; padding:2px 9px; border-radius:6px; font-size:11.5px; font-weight:600;'>💳 {o_payment}</span>"
+                        f"</div>"
+                        f"<div style='font-size:12.5px; color:#64748b;'>"
+                        f"🚛 {o_courier} &nbsp;•&nbsp; AWB: <span style='font-family:monospace; background:#f8fafc; color:#334155; padding:1px 6px; border-radius:4px; border:1px solid #e2e8f0;'>{o_awb}</span>"
+                        f"</div>",
+                        unsafe_allow_html=True
                     )
-                    st.caption(f"Courier: {order.get('courier_partner', '')} • AWB: `{order.get('tracking_number', '')}`")
                 with h3:
                     can_cancel = status_val not in ("Cancelled", "Delivered", "Out for Delivery")
                     if can_cancel:
@@ -1632,28 +1815,51 @@ elif st.session_state.current_page == "orders":
                                     st.error(c_resp.json().get("detail", "Could not cancel order."))
                             except Exception as ce:
                                 st.error(f"Error cancelling order: {ce}")
+                    else:
+                        st.markdown(
+                            f"<div style='text-align:center; padding:8px 10px; border-radius:8px; background:{badge_bg}; color:{badge_fg}; border:1px solid {badge_border}; font-size:12px; font-weight:700;'>"
+                            f"{html.escape(status_val)}"
+                            f"</div>",
+                            unsafe_allow_html=True
+                        )
 
-                # Tracking progress bar
+                # Connected Tracking Progress Stepper
                 steps = order.get("tracking_steps", [])
                 if steps:
-                    s_cols = st.columns(len(steps))
-                    for idx, step in enumerate(steps):
-                        with s_cols[idx]:
-                            icon = "❌" if step["step"] == "Cancelled" else ("✅" if step["completed"] else "⚪")
-                            color = "#c62828" if step["step"] == "Cancelled" else ("#2e7d32" if step["completed"] else "#9e9e9e")
-                            st.markdown(
-                                f"<div style='font-size:11px; text-align:center; color:{color}; font-weight:600;'>{icon} {step['step']}</div>",
-                                unsafe_allow_html=True
-                            )
+                    st.markdown(
+                        "<div style='margin-top:10px; padding-top:8px; border-top:1px dashed #e2e8f0; background:#fafbfc; border-radius:10px;'>"
+                        + _render_tracking_stepper(steps, compact=True)
+                        + "</div>",
+                        unsafe_allow_html=True
+                    )
 
                 # Items in this order
                 with st.expander(f"View {len(order.get('items', []))} item(s) & shipping details"):
-                    st.caption(f"📍 **Shipping Address:** {order.get('shipping_address', '')} | 📞 {order.get('phone', 'N/A')}")
+                    o_addr = html.escape(str(order.get("shipping_address", "")))
+                    o_phone = html.escape(str(order.get("phone", "N/A")))
+                    st.markdown(
+                        f"<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:10px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; font-size:13px; color:#334155;'>"
+                        f"<div>📍 <b>Shipping Address:</b> {o_addr}</div>"
+                        f"<div>📞 <b>Phone:</b> {o_phone}</div>"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
                     if order.get("cancellation_reason"):
                         st.warning(f"Cancellation Reason: {order['cancellation_reason']}")
                     for it in order.get("items", []):
+                        it_title = html.escape(str(it.get("title", "")))
+                        it_qty = int(it.get("quantity", 1))
+                        it_price = float(it.get("price", 0))
                         st.markdown(
-                            f"- **{it.get('title')}** × {it.get('quantity', 1)} — ₹{it.get('price', 0):,.0f}"
+                            f"<div style='display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border-bottom:1px solid #f1f5f9; font-size:13.5px;'>"
+                            f"<div style='display:flex; align-items:center; gap:10px;'>"
+                            f"<span style='width:28px; height:28px; border-radius:6px; background:#eff6ff; color:#2874f0; display:inline-flex; align-items:center; justify-content:center; font-size:13px;'>👗</span>"
+                            f"<span style='font-weight:600; color:#0f172a;'>{it_title}</span>"
+                            f"<span style='background:#f1f5f9; color:#475569; font-size:11.5px; font-weight:600; padding:2px 8px; border-radius:999px;'>Qty: {it_qty}</span>"
+                            f"</div>"
+                            f"<div style='font-weight:700; color:#0f172a;'>₹{it_price:,.0f}</div>"
+                            f"</div>",
+                            unsafe_allow_html=True
                         )
 
 # ==============================================================================
