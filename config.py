@@ -26,7 +26,8 @@ DATA_FOLDER = os.getenv("DATA_FOLDER", "data/documents")
 CHROMA_FOLDER = os.getenv("CHROMA_FOLDER", "chroma_db")
 COLLECTION_NAME = os.getenv("COLLECTION_NAME", "akki_advanced_rag")
 
-# Slack Integration Configuration (#support-team)
+# Slack Integration Configuration
 SLACK_ENABLED = os.getenv("SLACK_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN", "").strip()
+SLACK_ADMIN_CHANNEL = os.getenv("SLACK_ADMIN_CHANNEL", "").strip()
 SLACK_SUPPORT_CHANNEL = os.getenv("SLACK_SUPPORT_CHANNEL", "support-team").strip()

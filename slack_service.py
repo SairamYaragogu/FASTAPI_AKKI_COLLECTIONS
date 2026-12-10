@@ -9,7 +9,7 @@ except ImportError:
     WebClient = None  # type: ignore
     SlackApiError = Exception  # type: ignore
 
-from config import SLACK_BOT_TOKEN, SLACK_ENABLED, SLACK_SUPPORT_CHANNEL
+from config import SLACK_ADMIN_CHANNEL, SLACK_BOT_TOKEN, SLACK_ENABLED, SLACK_SUPPORT_CHANNEL
 
 logger = logging.getLogger("akki_slack")
 
@@ -29,7 +29,7 @@ def _now_ist_str() -> str:
 
 def is_slack_configured() -> bool:
     """Return True when Slack integration is enabled and credentials are present."""
-    return bool(SLACK_ENABLED and SLACK_BOT_TOKEN and SLACK_SUPPORT_CHANNEL and WebClient is not None)
+    return bool(SLACK_ENABLED and SLACK_BOT_TOKEN and (SLACK_ADMIN_CHANNEL or SLACK_SUPPORT_CHANNEL) and WebClient is not None)
 
 
 def _get_client() -> Optional[Any]:
@@ -51,9 +51,9 @@ def send_slack_message(
     if not SLACK_BOT_TOKEN:
         return {"success": False, "skipped": True, "error": "SLACK_BOT_TOKEN is not configured."}
 
-    target_channel = (channel or SLACK_SUPPORT_CHANNEL).strip()
+    target_channel = (channel or SLACK_SUPPORT_CHANNEL or SLACK_ADMIN_CHANNEL).strip()
     if not target_channel:
-        return {"success": False, "skipped": True, "error": "SLACK_SUPPORT_CHANNEL is not configured."}
+        return {"success": False, "skipped": True, "error": "Target Slack channel is not configured."}
 
     try:
         client = WebClient(token=SLACK_BOT_TOKEN)
@@ -132,11 +132,11 @@ def send_support_message(
         },
     ]
 
-    return send_slack_message(text=fallback_text, blocks=blocks)
+    return send_slack_message(text=fallback_text, blocks=blocks, channel=SLACK_SUPPORT_CHANNEL)
 
 
 def notify_order_placed(order: Dict[str, Any]) -> Dict[str, Any]:
-    """Automatically notify #support-team when a new order is placed."""
+    """Automatically notify SLACK_ADMIN_CHANNEL when a new order is placed."""
     order_code = order.get("order_code") or f"ORD-{order.get('id', '')}"
     customer_name = order.get("customer_name") or "Guest Customer"
     phone = order.get("phone") or "Not provided"
@@ -192,11 +192,15 @@ def notify_order_placed(order: Dict[str, Any]) -> Dict[str, Any]:
         },
     ]
 
-    return send_slack_message(text=fallback_text, blocks=blocks)
+    return send_slack_message(
+        text=fallback_text,
+        blocks=blocks,
+        channel=SLACK_ADMIN_CHANNEL or SLACK_SUPPORT_CHANNEL,
+    )
 
 
 def notify_order_cancelled(order: Dict[str, Any], reason: str = "") -> Dict[str, Any]:
-    """Automatically notify #support-team when an order is cancelled."""
+    """Automatically notify SLACK_ADMIN_CHANNEL when an order is cancelled."""
     order_code = order.get("order_code") or f"ORD-{order.get('id', '')}"
     customer_name = order.get("customer_name") or "Guest Customer"
     phone = order.get("phone") or "Not provided"
@@ -238,4 +242,8 @@ def notify_order_cancelled(order: Dict[str, Any], reason: str = "") -> Dict[str,
         },
     ]
 
-    return send_slack_message(text=fallback_text, blocks=blocks)
+    return send_slack_message(
+        text=fallback_text,
+        blocks=blocks,
+        channel=SLACK_ADMIN_CHANNEL or SLACK_SUPPORT_CHANNEL,
+    )
